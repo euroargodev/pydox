@@ -5,8 +5,10 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 import pandas as pd
+import copy
 from scipy.io import loadmat
-
+from scipy.optimize import curve_fit
+from pydox.core import models
 
 def find_ARGO_CTD_to_compare(
     txt_file: Path, mat_file: Path, WMO: int
@@ -85,7 +87,7 @@ def find_ARGO_CTD_to_compare(
         ].tolist()  # cruise name associated to the cast ctd number
 
         # Read the matlab file
-        data_mat = loadmat(mat_file, simplify_cells=True)
+        data_mat = loadmat(str(mat_file), simplify_cells=True)
         struct_data_mat = data_mat["REF"]
         id_ctd_cruise_mat = [
             struct_data_mat["id"][i] for i in range(struct_data_mat["id"].shape[0])
@@ -146,3 +148,52 @@ def find_ARGO_CTD_to_compare(
             )
 
     return list_cycle_txt, list_ctd_txt, list_cruise_name_txt, ds_cruise
+
+
+def REF_CTD_gain_computing(
+    list_cycle: list, list_ctd_cast: list, list_cruise_name: list, ds_cruise : xr.Dataset, ds_Sprof: xr.Dataset
+) -> tuple[np.float32, np.float32]:
+    """This function estimates a gain to correct ARGO data by comparing an ARGO DOXY profiles with a REF/CTD DOXY profiles.
+    DOXY Data must be in umol/kg.
+
+    Parameters
+    -----------
+    list_cycle: list : contains the cycles to be used
+    list_ctd_cast: list : contains the REF/CTD cast to be used
+    list_cruise_name: list : contains the names of the cruises associated to the FRE/CTD cast to be used
+    ds_cruise : xr.Dataset : contains REF/CTD data
+    ds_Sprof: xr.Dataset : contains the ARGO Sprof data
+    the first four parameters come from find_ARGO_CTD_to_compare function.
+    ds_Sprof : comes from the Synthetic profiles ARGO file (SProf.nc).
+    The DOXY data may have been corrected with a previous correction (from InAir for example) if calibration are chained
+
+
+    Returns
+    -------
+    gain : np.float32 : the gain/slope estimated
+    gain_error : np.float32 : the associated error
+
+    """
+    doxy_cruise_tot = []
+    doxy_argo_tot = []
+    for i_ctd,ctd_cast in enumerate(list_ctd_cast):
+        ds_cruise_local = copy.deepcopy(ds_cruise)
+        ds_cruise_local = ds_cruise_local.where(
+            (ds_cruise_local['STATION_NUMBER'] == ctd_cast) & (ds_cruise_local['STATION_CRUISE'] == list_cruise_name[i_ctd]),
+            drop=True)
+        ds_cycle = ds_Sprof.where(
+            (ds_Sprof['CYCLE_NUMBER'] == list_cycle[i_ctd]) & (ds_Sprof['DIRECTION'] == 'A'), drop=True)
+
+        # Interp REF/CTD DOXY on ARGO pressure
+        doxy_cruise_interp = np.interp(ds_cycle['PRES'],ds_cruise_local['PRES'].isel(PROF=0),ds_cruise_local['DOXY'].isel(PROF=0))
+        # Concatenate all DOXY data to be used for gain estimation
+        doxy_cruise_tot = np.concatenate((doxy_cruise_tot,doxy_cruise_interp),axis=None)
+        doxy_argo_tot = np.concatenate((doxy_argo_tot,ds_cycle['DOXY']),axis=None)
+
+    # Compute Gain
+    initial_guess = 1
+    params_Gain_CTD, covariance = curve_fit(models.Gain, doxy_argo_tot/doxy_cruise_tot, doxy_cruise_tot/doxy_cruise_tot, p0=initial_guess,nan_policy='omit')
+    perr_Gain_CTD = np.sqrt(np.diag(covariance))
+
+    return params_Gain_REFCTD[0],perr_Gain_REFCTD
+

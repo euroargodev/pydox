@@ -12,7 +12,7 @@ def find_ARGO_CTD_to_compare(txt_file: Path, mat_file : Path, WMO : int) -> tupl
     """ This function is needed to find the pairs (ARGO_cycle;REF_data) to compare in order to estimate a gain and/or
     a pressure effect to correct ARGO Oxygen data.
 
-    Parameters :
+    Parameters
     -----------
     txt_file : Path to a text file (currently generated manually by T. Reynaud/LOPS.
         This file contains 4 columns :
@@ -30,7 +30,8 @@ def find_ARGO_CTD_to_compare(txt_file: Path, mat_file : Path, WMO : int) -> tupl
         psat: [nb_ref_ctd×nb_level single] :not currently used
     WMO : Float WMO (integer)
 
-    returns :
+    Returns
+    -------
         list_cycle : list of cycle number for the WMO
         list_ctd : list of REF_ctd_cast number.
         list_cruise_name : list of cruise identifier associated to the CTD.
@@ -61,7 +62,7 @@ def find_ARGO_CTD_to_compare(txt_file: Path, mat_file : Path, WMO : int) -> tupl
     ds_cruise = xr.Dataset()
 
     # text file reading and we look for REF/CTD information for the current WMO
-    data_txt = pd.read_csv(fic_txt, sep='\s+', header=None, names=['wmo', 'cycle', 'cruise_name', 'station_number'])
+    data_txt = pd.read_csv(txt_file, sep='\s+', header=None, names=['wmo', 'cycle', 'cruise_name', 'station_number'])
     info_float_txt = data_txt[data_txt['wmo'] == WMO]
     if info_float_txt.empty:
         print(f"No REF/CTD data for the float {WMO}")
@@ -71,7 +72,7 @@ def find_ARGO_CTD_to_compare(txt_file: Path, mat_file : Path, WMO : int) -> tupl
         list_cruise_name_txt = info_float_txt['cruise_name'].tolist() # cruise name associated to the cast ctd number
 
         # Read the matlab file
-        data_mat = loadmat(fic_mat,simplify_cells=True)
+        data_mat = loadmat(mat_file,simplify_cells=True)
         struct_data_mat = data_mat['REF']
         id_ctd_cruise_mat = [struct_data_mat['id'][i]
                for i in range(struct_data_mat['id'].shape[0])]

@@ -632,6 +632,7 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
             bid.group(1)
         )  # group(1) : 1st group  (the number in the parenthesis : (\d+))
         if min(cycles_to_write) <= cycle_en_cours <= max(cycles_to_write):
+
             file_src = Path(rep_res).joinpath(
                 Path(file_in_progress).name.replace(".nc", "_new.nc")
             )  # os.path.join(rep_res,os.path.basename(file_in_progress.replace(".nc","_new.nc")))
@@ -791,7 +792,9 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
 
                         if name == "HISTORY_INSTITUTION":
                             new_data[nb_history_new - 1, i_prof, :] = string_var(
-                                data_src, name, "IF"
+                                data_src,
+                                name,
+                                "IF",  # todo this can't be hard coded, as it depends on the user
                             )
 
                         if name == "HISTORY_ACTION":
@@ -814,6 +817,7 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
                             new_data[nb_history_new - 1, i_prof, :] = string_var(
                                 data_src, name, "ARSQ"
                             )
+
                         if name == "HISTORY_REFERENCE":
                             new_data[nb_history_new - 1, i_prof, :] = string_var(
                                 data_src, name, " "

@@ -642,3 +642,6 @@ rcParams = load_configs()
 # Also update Argopy options accordingly:
 ar.set_options(gdac=get_params("argo.src"))
 log.info(f"Pydox has set the Argopy option 'gdac' to '{get_params('argo.src')}'")
+
+ar.set_options(gdac_only=True)
+log.info(f"Pydox has set the Argopy option 'gdac_only' to True")

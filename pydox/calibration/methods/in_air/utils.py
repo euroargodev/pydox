@@ -123,7 +123,7 @@ def get_data_for_one_parameterset_for_in_air_method(
     """Load and process all data (Argo and atmosphere) required for a single fit
 
     All downstream methods should rely on values from the `params` argument first, and then on values from `config`.
-    We use both because some settings may not be available in `params` attributes (this is not satisfactory and should change in the future).
+    We use both because some settings may not be available in `params` attributes (#todo this is not satisfactory and should change in the future).
 
     Parameters
     ----------
@@ -234,7 +234,9 @@ def get_data_for_one_parameterset_for_in_air_method(
         mask = np.isfinite(data["REF_PPOX"]) & np.isfinite(data["PPOX1"])
         if mask.any():
             poly_data = np.polyfit(
-                data["Delta_T_REF"][mask], data["REF_PPOX"][mask] / data["PPOX1"][mask], 1
+                data["Delta_T_REF"][mask],
+                data["REF_PPOX"][mask] / data["PPOX1"][mask],
+                deg=1,
             )
             ax.plot(
                 data["Delta_T_REF"],

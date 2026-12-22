@@ -3,6 +3,7 @@ from typing import Any
 import numpy as np
 from scipy.optimize import curve_fit
 
+from pydox.reporting.logs import getLogger
 from pydox.commodities import (
     Data,
     ParamsInAir,
@@ -10,6 +11,9 @@ from pydox.commodities import (
     FitResult,
 )
 from pydox.core import models
+
+
+log = getLogger("pydox.core.in_air", context_level=0)
 
 
 def fit(params: ParamsInAir, data=Any) -> FitResult:
@@ -30,8 +34,9 @@ def fit(params: ParamsInAir, data=Any) -> FitResult:
 
     Returns
     -------
-    FitResult
-        An dataclass holding one fit result for a single set of parameters
+    :class:`FitResult`
+        An dataclass holding one fit result for a single set of parameters. If the fit cannot be computed,
+        :class:`FitResult` is filled with NaNs.
 
     Notes
     -----
@@ -58,11 +63,11 @@ def fit(params: ParamsInAir, data=Any) -> FitResult:
 
     """
     # Read data from input object:
-    PPOX1 = data["PPOX1"]
-    PPOX2 = data["PPOX2"]
+    PPOX1 = data["PPOX1"]  # in-Air
+    PPOX2 = data["PPOX2"]  # in-Water
     REF_PPOX = data[
-        "REF_PPOX"
-    ]  # REF_PPOX is a generic term to replace NCEP_PPOX and ERA5_PPOX
+        "REF_PPOX"  # REF_PPOX is a generic term to replace NCEP_PPOX and ERA5_PPOX
+    ]
     delta_T_REF = data["Delta_T_REF"]
 
     if len(PPOX1) <= 2:
@@ -76,19 +81,23 @@ def fit(params: ParamsInAir, data=Any) -> FitResult:
     ):
         raise ValueError("All PPOX data must have the same length")
 
+    fit_possible: bool = True
+    if params.carryover:
+        if np.isnan(PPOX2).all() or np.isnan(PPOX1).all():
+            fit_possible = False
+            log.error(
+                f"Carryover fit requested but in-air and in-water data are full of NaNs !"
+            )
+
     # Depending on parameters, we select a model and set arguments for curve_fit:
-    fit_possible = 1
     if not params.fit_drift:
         if params.carryover:
-            if np.isnan(PPOX2).all() or np.isnan(PPOX1).all():
-                fit_possible = 0
-            else:
-                f = models.Gain_CarryOver
-                xdata = [PPOX1, PPOX2]
-                ydata = REF_PPOX
-                p0: models.Array = np.array(
-                    [params.initial_gain.value, params.initial_carryover.value]
-                )  # G/C
+            f = models.Gain_CarryOver
+            xdata = [PPOX1, PPOX2]
+            ydata = REF_PPOX
+            p0: models.Array = np.array(
+                [params.initial_gain.value, params.initial_carryover.value]
+            )  # G/C
         else:
             f = models.Gain
             xdata = PPOX1 / PPOX1
@@ -96,19 +105,16 @@ def fit(params: ParamsInAir, data=Any) -> FitResult:
             p0: models.Array = np.array(params.initial_gain.value)  # G
     else:
         if params.carryover:
-            if np.isnan(PPOX2).all() or np.isnan(PPOX1).all():
-                fit_possible = 0
-            else:
-                f = models.Gain_Derive_CarryOver
-                xdata = [PPOX1, PPOX2, delta_T_REF]
-                ydata = REF_PPOX
-                p0: models.Array = np.array(
-                    [
-                        params.initial_gain.value,
-                        params.initial_carryover.value,
-                        params.initial_drift.value,
-                    ]
-                )  # G/C/D
+            f = models.Gain_Derive_CarryOver
+            xdata = [PPOX1, PPOX2, delta_T_REF]
+            ydata = REF_PPOX
+            p0: models.Array = np.array(
+                [
+                    params.initial_gain.value,
+                    params.initial_carryover.value,
+                    params.initial_drift.value,
+                ]
+            )  # G/C/D
         else:
             f = models.Gain_Derive
             xdata = [PPOX1 / PPOX1, delta_T_REF]
@@ -137,7 +143,7 @@ def fit(params: ParamsInAir, data=Any) -> FitResult:
     #     ValueError is raised).
 
     c = {}
-    if fit_possible == 1:
+    if fit_possible:
         fit_results, covariance, info, mesg, ier = curve_fit(
             f, xdata, ydata, p0=p0, nan_policy="omit", full_output=True
         )
@@ -175,6 +181,7 @@ def fit(params: ParamsInAir, data=Any) -> FitResult:
             "initial gain": params.initial_gain.value,
             "n_cycles": len(PPOX1),
         }
+
     else:
         c["gain"] = Data(np.nan)
 

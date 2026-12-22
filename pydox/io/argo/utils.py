@@ -5,6 +5,7 @@ import hashlib
 import numpy as np
 import xarray as xr
 import matplotlib.pyplot as plt
+from netCDF4 import stringtochar
 
 import pydox as do
 from pydox.reporting.logs import getLogger
@@ -608,3 +609,34 @@ def get_uid_for_in_air_method_parameters(
     m.update(bytes(str(f"{Sprof.encoding['source']}"), "utf-8"))
     m.update(bytes(str(f"{Rtraj.encoding['source']}"), "utf-8"))
     return m.hexdigest()
+
+
+def string_var(data_src: xr.Dataset, name: str, txt, strlen=None):
+    """
+    Function to generate variable with string dimensions.
+
+    Parameters
+    ----------
+    data_src: :class:`xr.Dataset`
+    name: str
+        Variable name
+    txt: str
+        Text associated to this variable
+    strlen: int, Optional
+        Length of the string, to be used a type of the variable
+
+    Returns
+    -------
+    String with the good type (S1, S14, ...)
+
+    """
+    if strlen is None:
+        idx = next(i for i, d in enumerate(data_src[name].dimensions) if "STRING" in d)
+        strlen = data_src[name].shape[idx]
+
+    str_array = np.array([txt.ljust(strlen)], dtype=f"S{strlen}")
+
+    if len(data_src[name].shape) == 1:
+        return stringtochar(str_array)
+    else:
+        return stringtochar(str_array)[0]

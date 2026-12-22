@@ -323,7 +323,7 @@ def set_by_path(config: Dict | List, key: str, value: Any) -> Dict | List:
 
 
 def hint_params(key: str, **kwargs) -> list[str] | None:
-    """Return striong-dotted parameter hints for a given key"""
+    """Return string-dotted parameter hints for a given key"""
 
     # Which configuration to work with:
     config = kwargs.get("config", rcParams)
@@ -488,20 +488,28 @@ def set_params(param_or_grp: str, value: Any | Dict = None, **kwargs) -> None:
             dotted_params.update({param_or_grp: value})
 
     # Apply new values:
+    log.debug(dotted_params)
     for key, value in dotted_params.items():
         set_by_path(config, key, value)
 
     # Possibly trigger specific actions when a given setting is modified:
-    if next(
-        (value for key, values in dotted_params.items() if key == "reports.template"),
-        None,
-    ):
-        log.debug(
-            f"Setting 'reports.template' is updated to '{value}': re-loading templates..."
-        )
-        import pydox as do
+    for key, val in dotted_params.items():
+        if key == "reports.templat":
+            log.debug(
+                f"Setting 'reports.template' was updated to '{val}': re-loading templates..."
+            )
+            import pydox as do
 
-        do.reporting.facade.load_template()
+            do.reporting.facade.load_template()
+
+    for key, val in dotted_params.items():
+        if key == "argo.src":
+            log.debug(
+                f"Setting 'argo.src' was updated to '{val}': propagating this value to argopy option 'gdac'..."
+            )
+
+            ar.set_options(gdac=val)
+            log.info(f"Pydox has set the Argopy option 'gdac' to '{val}'")
 
 
 def reset_params(

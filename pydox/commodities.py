@@ -122,6 +122,9 @@ class Params:
         """Return a unique identifier string for this set of parameters"""
         return f"{int(self.fit_drift)}-{id(self.initial_gain)}-{id(self.initial_drift)}"
 
+    def to_json(self):
+        raise NotImplementedError
+
 
 @dataclass(frozen=True)
 class ParamsInAir(Params):
@@ -144,6 +147,9 @@ class ParamsInAir(Params):
     @property
     def uid(self) -> str:
         return f"{super().uid}-{self.method}-{int(self.carryover)}-{self.dataset}"
+
+    def to_json(self):
+        pass
 
 
 @dataclass(frozen=True)

@@ -51,10 +51,14 @@ calibration_methods:
     dataset: ncep
     data:
       ncep:
-        name: NCEP 2, real-time ?
-        src: # e.g. : ${HOME}/ARGO_NEW/NEW_LOCODOX/NCEP_DATA/
+        name: NCEP-NCAR Reanalysis 1
+        version: null
+        date: null # download date
+        src: null  # e.g. : ${HOME}/ARGO_NEW/NEW_LOCODOX/NCEP_DATA/
       era5:
         name: ERA5, higher res ?
+        version: null
+        date: null
         src: null
 
   climatology:

@@ -257,6 +257,7 @@ def get_argo_data_for_in_air_method(
             category="debug",
             config_uid=ppar.uid,
         )
+
     if (this_plot_level := 0) >= ppar.level:
         suptitle = "Rtraj In-Air and In-Water Oxygen data"
 
@@ -654,6 +655,7 @@ def corr_B_files(
             bid.group(1)
         )  # group(1) : 1st group  (the number in the parenthesis : (\d+))
         if min(cycles_to_write) <= cycle_en_cours <= max(cycles_to_write):
+
             file_src = Path(rep_res).joinpath(
                 Path(file_in_progress).name.replace(".nc", "_new.nc")
             )  # os.path.join(rep_res,os.path.basename(file_in_progress.replace(".nc","_new.nc")))
@@ -829,7 +831,9 @@ def corr_B_files(
 
                         if name == "HISTORY_INSTITUTION":
                             new_data[nb_history_new - 1, i_prof, :] = string_var(
-                                data_src, name, "IF"
+                                data_src,
+                                name,
+                                "IF",  # todo this can't be hard coded, as it depends on the user
                             )
 
                         if name == "HISTORY_ACTION":
@@ -852,6 +856,7 @@ def corr_B_files(
                             new_data[nb_history_new - 1, i_prof, :] = string_var(
                                 data_src, name, "ARSQ"
                             )
+
                         if name == "HISTORY_REFERENCE":
                             new_data[nb_history_new - 1, i_prof, :] = string_var(
                                 data_src, name, " "

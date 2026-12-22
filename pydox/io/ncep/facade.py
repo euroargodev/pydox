@@ -147,7 +147,7 @@ def open_ncep(refresh: bool = False) -> xr.Dataset:
         if ds_ncep["slp"].units == "Pascals":
             # Transform Pascal to HectoPascal/Millibar
             log.info(
-                f"NCEP slp : Conversion Pascals to HectoPascal/Millibar for NCEP PPOX computing"
+                "NCEP slp : Conversion Pascals to HectoPascal/Millibar for NCEP PPOX computing"
             )
             ds_ncep["slp"] = ds_ncep["slp"] / 100
         else:
@@ -155,13 +155,13 @@ def open_ncep(refresh: bool = False) -> xr.Dataset:
 
         if ds_ncep["air"].units == "degK":
             # Transform Kelvin to Celsius
-            log.info(f"NCEP air : Conversion Kelvin to Celsius for NCEP PPOX computing")
+            log.info("NCEP air : Conversion Kelvin to Celsius for NCEP PPOX computing")
             ds_ncep["air"] = ds_ncep["air"] - 273.15
         else:
             raise ValueError(f"NCEP variable 'air' must be in Kelvin units")
 
         # Force NCEP lon to be in [-180 180] as the ARGO longitude
-        print(f"NCEP longitude : force to be in [-180 180] like ARGO")
+        log.info("NCEP longitude : force to be in [-180 180] like ARGO")
         ds_ncep["lon"] = xr.where(
             ds_ncep["lon"] > 180, ds_ncep["lon"] - 360, ds_ncep["lon"]
         )

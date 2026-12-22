@@ -7,6 +7,7 @@ import hashlib
 from collections import OrderedDict
 from dataclasses import asdict
 
+from functools import partial
 import numpy as np
 import matplotlib as mpl
 import argopy as ar
@@ -20,6 +21,7 @@ from pydox.commodities import (
     CoefficientsInAir,
     PydoxFigure,
     VALID_FIGURE_CATEGORIES,
+    PlotParams,
 )
 from pydox.errors import UnFitted, UnSelected, UnsupportedSetting
 from pydox.utils.casting import is_ctelist, to_list
@@ -82,7 +84,7 @@ class Workflow(ABC):
             "WMO": None,
             "CYCLE_NUMBER": {},
         }  # Used to register float WMO/CYCLE_NUMBER used for fit
-        self._best_fit: int = (
+        self._best_fit: Optional[int] = (
             None  # Filled by self.set_best_fit(), return by self.best_fit
         )
 
@@ -519,7 +521,7 @@ class Workflow(ABC):
         return self
 
     def create_corrBfile(
-        self, a_float: ar.ArgoFloat, icfg: Optional[int] = None
+        self, a_float: ar.ArgoFloat, icfg: Optional[int] = None, **kwargs
     ) -> None:
         # todo Add docstring
         if not self.fitted:
@@ -543,10 +545,25 @@ class Workflow(ABC):
 
             if icfg != self.best_fit:
                 log.warning(
-                    f"Create BD files with a configuration id={icfg} that is not the selected best fit {self.best_fit}"
+                    f"Creating BD files with a configuration id={icfg} that is not the selected best fit '{self.best_fit}'"
                 )
         coef: Coefficients | CoefficientsInAir = deepcopy(self.coefs[icfg])
-        return corr_B_files(a_float, coef)
+
+        if "ppar" not in kwargs:
+            ppar = partial(
+                PlotParams,
+                watermark=self.name,
+                dpi=self.get_params("plots.dpi"),
+                level=self.get_params("plots.level"),
+            )
+        else:
+            ppar = kwargs["ppar"]
+            kwargs.pop("ppar")
+
+        this_ppar: PlotParams = PlotParams.get(ppar)
+        this_ppar.uid = self.uid()
+
+        return corr_B_files(a_float, coef, icfg, ppar=this_ppar, **kwargs)
 
     def to_report(
         self, a_float: ar.ArgoFloat, file_name: Optional[str] = None, **kwargs

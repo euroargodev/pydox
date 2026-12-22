@@ -4,7 +4,6 @@ This module implement the logic to load and process Argo data.
 These functions are expected to receive low-level setting values (no high-level object like the configuration).
 """
 
-import logging
 from copy import deepcopy
 from typing import Literal, Optional
 
@@ -15,9 +14,8 @@ import argopy as ar
 from pathlib import Path
 import shutil
 import fsspec
-from netCDF4 import Dataset, chartostring, stringtochar
+from netCDF4 import Dataset, chartostring
 import re
-import numpy as np
 from datetime import datetime
 
 import pydox as do
@@ -34,6 +32,7 @@ from pydox.io.argo.utils import (
     traj_groupby_cycles,
     psal_rtraj_substitute_sprof,
     get_uid_for_in_air_method_parameters,
+    string_var,
 )
 
 
@@ -133,10 +132,30 @@ def get_argo_data_for_in_air_method(
                 )
 
     #############
-    # Then we sub-select measurements for cycle numbers found in in-air and in-water dataset:
-    shared_cycles = np.intersect1d(
-        Rtraj_inair["CYCLE_NUMBER"], Rtraj_inwater["CYCLE_NUMBER"]
-    ).tolist()
+    if Rtraj_inair.sizes["N_MEASUREMENT"] == 0:
+        log.warning(
+            f"No In-Air Data for float {Rtraj_inair['PLATFORM_NUMBER'].item()}. No In-Air solution possible"
+        )
+    elif Rtraj_inwater.sizes["N_MEASUREMENT"] == 0:  # No InWater data ! Eg: WMO 7902279
+        log.error(
+            f"No In-Water Data for float {Rtraj_inwater['PLATFORM_NUMBER'].item()}. No In-air with Carryover solution possible"
+        )
+        shared_cycles = Rtraj_inair["CYCLE_NUMBER"]
+        Rtraj_inwater = deepcopy(Rtraj_inair)
+        Rtraj_inwater["TEMP"] = (
+            "N_MEASUREMENT",
+            np.full(Rtraj_inwater.sizes["N_MEASUREMENT"], np.nan),
+        )  # Force Temperature to nan. Will be replaced by surface temperature from Sprof.
+        Rtraj_inwater["PPOX_DOXY"] = (
+            "N_MEASUREMENT",
+            np.full(Rtraj_inwater.sizes["N_MEASUREMENT"], np.nan),
+        )
+    else:
+        # Then we sub-select measurements for cycle numbers found in in-air and in-water dataset:
+        shared_cycles = np.intersect1d(
+            Rtraj_inair["CYCLE_NUMBER"], Rtraj_inwater["CYCLE_NUMBER"]
+        ).tolist()
+
     Rtraj_inair: TrajData = cycle_select(Rtraj_inair, shared_cycles)
     Rtraj_inwater: TrajData = cycle_select(Rtraj_inwater, shared_cycles)
 
@@ -240,7 +259,7 @@ def get_argo_data_for_in_air_method(
         )
 
     if (this_plot_level := 0) >= ppar.level:
-        suptitle = "Sprof vs Rtraj In-Air and In-Water Oxygen data"
+        suptitle = "Rtraj In-Air and In-Water Oxygen data"
 
         fig, ax = plt.subplots(nrows=1, ncols=1, figsize=(10, 5), dpi=ppar.dpi)
         ax.plot(
@@ -309,7 +328,7 @@ def get_argo_data_for_in_air_method(
             )
             ax[ii].plot(
                 Rtraj_inwater["CYCLE_NUMBER"],
-                Rtraj_inair[v],
+                Rtraj_inwater[v],
                 ".-",
                 linewidth=1,
                 label="Rtraj: In Water",
@@ -437,6 +456,16 @@ def get_argo_data_for_in_air_method(
                 f"Cycle {cyc.item()}: temperature from Rtraj in-water and Sprof differ by more than 0.5 degC ({t_traj - t_sprof:0.2f} degC) !"
             )
 
+        if np.isnan(
+            t_traj
+        ):  # WMO 6903091 : All Temperature for InAir and InWater are NaN. We force to near surface temperature
+            ds_inwater["TEMP"] = xr.where(
+                ds_inwater["CYCLE_NUMBER"] == cyc, t_sprof, ds_inwater["TEMP"]
+            )
+            log.warning(
+                f"Cycle {cyc.item()} : InWater temperature is NaN. Replace by Sprof Temperature near surface"
+            )
+
     #############
     # Then we affect a correct position to each cycle
     # Because for some ARGOS float (with Iridium Position, not GPS), the position are recalculated.
@@ -544,64 +573,59 @@ def semantic_cycle2values(
     return tuple([int(c) for c in cycles])
 
 
-def string_var(data_src, name, txt, strlen=None):
-    """
-    Function to generate variable with string dimensions.
-
-    Parameters
-    ----------
-    data_src: Dataset
-    name : str : Vraiable name
-    txt : str : Text associated to this variable
-    strlen : type of the variable (length of the strin)
-
-    return a string with the good type (S1, S14, ...)
-    """
-    if strlen is None:
-        idx = next(i for i, d in enumerate(data_src[name].dimensions) if "STRING" in d)
-        strlen = data_src[name].shape[idx]
-
-    str_array = np.array([txt.ljust(strlen)], dtype=f"S{strlen}")
-
-    if len(data_src[name].shape) == 1:
-        return stringtochar(str_array)
-    else:
-        return stringtochar(str_array)[0]
-
-
-def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
-    """Function to read B files associated to the ArgoFloat, correct the DOXY_ADJUSTED using coef_kept, update the associated QC, SCIENTIFIC_CALIB*, ...
+def corr_B_files(
+    data_float: ar.ArgoFloat,
+    coef_kept: Coefficients,
+    icfg: int,
+    ppar: Optional[TPlotParams] = None,
+    figsize=(4, 10),
+):
+    """Function to read B files associated with the ArgoFloat, correct the DOXY_ADJUSTED using coef_kept, update the associated QC, SCIENTIFIC_CALIB*, ...
     and generate the corrected B files (BD files).
+
     DOXY_ADJUSTED = (coef_kept.gain * (1 + coef_kept.drift/100* (juld_day - juld_day_launch)/365) * DOXY.
-    In the future, we will apply a pressure correction determined by comparison DOXY CTD with ARGO DOXY.
-    This pressure correction will estimate on DOXY, that's why we decided to correct the DOXY and not the PPOX.
+
+    In the future, we will apply a pressure correction determined by comparing DOXY CTD with ARGO DOXY.
+    This pressure correction will estimate DOXY, that's why we decided to correct the DOXY and not the PPOX.
 
     Parameters
     ----------
-    data_float: ar.ArgoFloat
+    data_float: :class:`ar.ArgoFloat`
         The :class:`ar.ArgoFloat` object to read cycle numbers from.
-    coef_kept : Coefficients
-        contains the final gain/drift to apply to correct the DOXY data
+    coef_kept: :class:`Coefficients`
+        Contains the final gain/drift to compute adjusted DOXY data.
+    icfg: int
+        Id of the configuration
+    ppar: Optional[TPlotParams]
 
     Returns
     -------
-        None
-        The function generates BD files with corrected DOXY in DOXY_ADJUSTED. Variables depending of N_CALIB and N_HISTORY are updated, as the update_date.
+    None
+        The function create BD files with corrected DOXY in DOXY_ADJUSTED.
+        Variables depending on N_CALIB and N_HISTORY are updated, as the update_date.
 
     """
+
+    this_plot_level: int = 20
+    ppar = PlotParams.get(ppar)
+
+    if this_plot_level >= ppar.level:
+        fig, ax = plt.subplots(
+            nrows=1,
+            ncols=1,
+            figsize=figsize,
+            dpi=ppar.dpi,
+        )
 
     cycles_to_write = semantic_cycle2values(
         data_float, settings=None, group="adjustment"
     )
-    print(cycles_to_write)
+    log.info(f"Create BD files for cycle numbers: {cycles_to_write}")
 
     dims_to_extend = {"N_CALIB", "N_HISTORY"}  # We add a new calibration
 
-    # List of B files to be modified
-    list_files = data_float.lsprofiles()
-    list_Bfiles = [
-        f for f in list_files if Path(f).name.startswith("B")
-    ]  # list of B files (ascending/descending in realtime or delayed mode)
+    # List of B files (ascending/descending in real-time or delayed mode) to be modified
+    list_Bfiles = list(data_float._ls_profiles_for(None, dataset="B").values())
 
     # Output directory/ relative error
     rep_res = (
@@ -614,15 +638,14 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
 
     relative_error = do.get_params("adjustment.relative_error")
 
-    print("Correction used :")
-    print(f"gain : {coef_kept.gain}")
-
     if coef_kept.drift is None:
-        print("No drift applied")
+        log.info(f"Correction used: gain = {coef_kept.gain} / No drift applied")
     else:
-        print(f"drift : {coef_kept.drift}")
+        log.info(
+            f"Correction used: gain = {coef_kept.gain} / drift = {coef_kept.drift}"
+        )
 
-    # For each B file
+    # Loop through all selected B files:
     for i_fic in range(0, len(list_Bfiles)):
         file_in_progress = list_Bfiles[i_fic]
         bid = re.match(
@@ -657,9 +680,9 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
             )  # File BD6902882_075.nc. C1PHASE_DOXY=0.71 with C1PHASE_DOXY_QC=1 but C1PHASE_DOXY.valid_min = 10.
             # Without this instruction, 0.71 is replaced by FillValue. So, in the output file, 0.71 is also replaced by FillValue
 
-            # DOXY Indice in PARAMETER
-            params = np.char.strip(chartostring(data_src["PARAMETER"][:]))
-            i_param = np.where(params[0, 0] == "DOXY")[0][0]
+            #  PARAMETERS
+            params = np.char.strip(chartostring(data_src["PARAMETER"][:, 0, :, :]))
+            # i_param = np.where(params[0, 0] == "DOXY")[0][0] # WMO 7902279 : DOXY exists only in N_PROF = 3
 
             # Number of profile and calibration
             nb_prof = data_src.dimensions["N_PROF"].size
@@ -730,6 +753,12 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
 
                     # For each profiles N_PROF : We complete the new calibration information.
                     for i_prof in range(0, nb_prof):
+                        ind_param_doxy = np.where(params[i_prof] == "DOXY")[0]
+                        if ind_param_doxy.size > 0:
+                            i_param_doxy = ind_param_doxy[0]
+                        else:
+                            i_param_doxy = np.nan
+
                         if "SCIENTIFIC_CALIB" in name or name == "PARAMETER":
                             new_data[i_prof, nb_calib_new - 1, :, :] = new_data[
                                 i_prof, nb_calib_new - 2, :, :
@@ -747,29 +776,37 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
                                 nb_history_new - 2, i_prof, :
                             ]  # Copy the information from the previous history in the new one
 
-                        # Update DATA_MODE and PARAMETR_DATA_MODE for DOXY
+                        # Update DATA_MODE and PARAMETER_DATA_MODE for DOXY
                         if name == "DATA_MODE":
                             data_adj["DATA_MODE"][i_prof] = b"D"
 
-                        if name == "PARAMETER_DATA_MODE":
-                            data_adj["PARAMETER_DATA_MODE"][i_prof, i_param] = b"D"
+                        if name == "PARAMETER_DATA_MODE" and np.isfinite(i_param_doxy):
+                            data_adj["PARAMETER_DATA_MODE"][i_prof, i_param_doxy] = b"D"
 
                         # Update SCIENTIFIC_CALIB_ variables
-                        if name == "SCIENTIFIC_CALIB_COMMENT":
-                            new_data[i_prof, nb_calib_new - 1, i_param, :] = string_var(
-                                data_src, name, "Data Corrected with Pydox"
+                        if name == "SCIENTIFIC_CALIB_COMMENT" and np.isfinite(
+                            i_param_doxy
+                        ):
+                            new_data[i_prof, nb_calib_new - 1, i_param_doxy:] = (
+                                string_var(data_src, name, "Data Corrected with Pydox")
                             )
 
-                        if name == "SCIENTIFIC_CALIB_EQUATION":
-                            new_data[i_prof, nb_calib_new - 1, i_param, :] = string_var(
-                                data_src,
-                                name,
-                                "Data Corrected with following equation : DOXY_Adjusted = DOXY * gain * (1+drift/100*Delta_T/365))",
+                        if name == "SCIENTIFIC_CALIB_EQUATION" and np.isfinite(
+                            i_param_doxy
+                        ):
+                            new_data[i_prof, nb_calib_new - 1, i_param_doxy, :] = (
+                                string_var(
+                                    data_src,
+                                    name,
+                                    "Data Corrected with following equation : DOXY_Adjusted = DOXY * gain * (1+drift/100*Delta_T/365))",
+                                )
                             )
 
-                        if name == "SCIENTIFIC_CALIB_COEFFICIENT":
+                        if name == "SCIENTIFIC_CALIB_COEFFICIENT" and np.isfinite(
+                            i_param_doxy
+                        ):
                             if coef_kept.drift is None:
-                                new_data[i_prof, nb_calib_new - 1, i_param, :] = (
+                                new_data[i_prof, nb_calib_new - 1, i_param_doxy, :] = (
                                     string_var(
                                         data_src,
                                         name,
@@ -777,7 +814,7 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
                                     )
                                 )
                             else:
-                                new_data[i_prof, nb_calib_new - 1, i_param, :] = (
+                                new_data[i_prof, nb_calib_new - 1, i_param_doxy, :] = (
                                     string_var(
                                         data_src,
                                         name,
@@ -785,9 +822,11 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
                                     )
                                 )
 
-                        if name == "SCIENTIFIC_CALIB_DATE":
-                            new_data[i_prof, nb_calib_new - 1, i_param, :] = string_var(
-                                data_src, name, date_str, date_strlen
+                        if name == "SCIENTIFIC_CALIB_DATE" and np.isfinite(
+                            i_param_doxy
+                        ):
+                            new_data[i_prof, nb_calib_new - 1, i_param_doxy, :] = (
+                                string_var(data_src, name, date_str, date_strlen)
                             )
 
                         if name == "HISTORY_INSTITUTION":
@@ -904,6 +943,12 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
                 data_adj["DOXY_ADJUSTED_ERROR"][:],
             )
 
+            if this_plot_level >= ppar.level:
+                plot1 = ax.plot(
+                    data_adj["DOXY_ADJUSTED"], data_adj["PRES"], ".-g", label="ADJUSTED"
+                )
+                plot2 = ax.plot(data_adj["DOXY"], data_adj["PRES"], ".-b", label="RAW")
+
             # Global profile QC
             good_flags = [b"1", b"2", b"5", b"8"]
             bad_flags = [b"3", b"4"]
@@ -939,4 +984,19 @@ def corr_B_files(data_float: ar.ArgoFloat, coef_kept: Coefficients):
                 ("BD" + basename[2:].replace("_new2.nc", ".nc"))
             )
             Path(file_adj).rename(newname)
-            print(f"File {newname} created")
+            log.info(f"File {newname} created")
+
+    if this_plot_level >= ppar.level:
+        ax.grid(True)
+        ax.set_xlabel("DOXY")
+        ax.set_ylabel("PRES")
+        ax.legend([plot1[0], plot2[0]], ["ADJUSTED", "RAW"])
+        ax.invert_yaxis()
+        suptitle = f"{data_float.WMO}_Doxy_Adjusted/Raw_comparison_config_{icfg}"
+        do.figures.commit(
+            fig,
+            name=f"{suptitle} [configs_layout='figure']",
+            category="fit_results",
+            watermark=ppar.watermark,
+            config_uid=ppar.uid,
+        )
